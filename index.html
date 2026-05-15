@@ -120,6 +120,9 @@ textarea{min-height:66px;resize:vertical;}
 #save-ind{position:fixed;bottom:26px;right:20px;background:#eaf3de;color:#27500a;border:1px solid #c0dd97;padding:6px 14px;border-radius:8px;font-size:12px;z-index:9997;opacity:0;transition:opacity .3s;pointer-events:none;}
 #save-ind.show{opacity:1;}
 </style>
+<!-- Firebase CDN -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 </head>
 <body>
 <div class="app">
@@ -224,82 +227,29 @@ textarea{min-height:66px;resize:vertical;}
 
 <script>
 // ============================================================
-// FIREBASE SDK — Realtime Firestore
+// FIREBASE — Firestore (compat SDK)
 // ============================================================
-const FIREBASE_CONFIG = {
+firebase.initializeApp({
   apiKey: "AIzaSyDvB2qagXLj7NHCjqvOdQQQIuKbXi-LiLo",
   authDomain: "musteri-takip-fe1d1.firebaseapp.com",
   projectId: "musteri-takip-fe1d1",
   storageBucket: "musteri-takip-fe1d1.firebasestorage.app",
   messagingSenderId: "6041388925",
   appId: "1:6041388925:web:1f86bb742b66c4edc16e14"
-};
+});
 
-// Firebase SDK (CDN üzerinden, modular)
-let _db = null;
-let _firebase_ready = false;
-
-function loadFirebaseSDK() {
-  return new Promise((resolve) => {
-    if (_firebase_ready) { resolve(); return; }
-    // import maps ile modular SDK
-    const script1 = document.createElement('script');
-    script1.type = 'module';
-    script1.textContent = `
-      import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-      import { getFirestore, collection, doc, setDoc, getDocs, deleteDoc, enableIndexedDbPersistence } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-      
-      const app = initializeApp({
-        apiKey: "AIzaSyDvB2qagXLj7NHCjqvOdQQQIuKbXi-LiLo",
-        authDomain: "musteri-takip-fe1d1.firebaseapp.com",
-        projectId: "musteri-takip-fe1d1",
-        storageBucket: "musteri-takip-fe1d1.firebasestorage.app",
-        messagingSenderId: "6041388925",
-        appId: "1:6041388925:web:1f86bb742b66c4edc16e14"
-      });
-      const db = getFirestore(app);
-      
-      // Offline cache
-      try { enableIndexedDbPersistence(db); } catch(e) {}
-      
-      window._firestore = db;
-      window._fsCollection = collection;
-      window._fsDoc = doc;
-      window._fsSetDoc = setDoc;
-      window._fsGetDocs = getDocs;
-      window._fsDeleteDoc = deleteDoc;
-      window._firebase_ready = true;
-      window.dispatchEvent(new Event('firebase_ready'));
-    `;
-    document.head.appendChild(script1);
-    window.addEventListener('firebase_ready', () => { _firebase_ready = true; resolve(); }, { once: true });
-    // Timeout fallback
-    setTimeout(() => { if (!_firebase_ready) { console.error('Firebase yüklenemedi'); resolve(); } }, 8000);
-  });
-}
-
-async function ensureFirebase() {
-  if (!_firebase_ready) await loadFirebaseSDK();
-  // Kısa bekleme - module script async
-  let tries = 0;
-  while (!window._firestore && tries < 50) {
-    await new Promise(r => setTimeout(r, 100));
-    tries++;
-  }
-}
+const db = firebase.firestore();
 
 async function saveAll() {
   try {
-    await ensureFirebase();
-    if (!window._firestore) throw new Error('Firestore hazır değil');
-    
-    const promises = customers.map(c => {
-      const docRef = window._fsDoc(window._firestore, 'customers', c.id);
-      return window._fsSetDoc(docRef, c);
+    const batch = db.batch();
+    customers.forEach(c => {
+      const ref = db.collection('customers').doc(c.id);
+      batch.set(ref, c);
     });
-    await Promise.all(promises);
+    await batch.commit();
     showSaveInd();
-    console.log('Firebase'e kaydedildi:', customers.length, 'müşteri');
+    console.log('Kaydedildi:', customers.length, 'müşteri');
   } catch(e) {
     console.error('Kayıt hatası:', e);
     showSaveInd('hata');
@@ -309,10 +259,7 @@ async function saveAll() {
 async function loadAll() {
   try {
     showLoading(true);
-    await ensureFirebase();
-    if (!window._firestore) { customers = []; return; }
-    
-    const snapshot = await window._fsGetDocs(window._fsCollection(window._firestore, 'customers'));
+    const snapshot = await db.collection('customers').get();
     customers = [];
     snapshot.forEach(doc => {
       const c = doc.data();
@@ -320,7 +267,7 @@ async function loadAll() {
       c.models.forEach(m => { m.images = m.images || []; });
       customers.push(c);
     });
-    console.log('Firebase'den yüklendi:', customers.length, 'müşteri');
+    console.log('Yüklendi:', customers.length, 'müşteri');
   } catch(e) {
     console.error('Yükleme hatası:', e);
     customers = [];
@@ -331,10 +278,7 @@ async function loadAll() {
 
 async function deleteFromCloud(cid) {
   try {
-    await ensureFirebase();
-    if (!window._firestore) return;
-    const docRef = window._fsDoc(window._firestore, 'customers', cid);
-    await window._fsDeleteDoc(docRef);
+    await db.collection('customers').doc(cid).delete();
   } catch(e) { console.error('Silme hatası:', e); }
 }
 
@@ -385,47 +329,7 @@ const SC = {
 // ============================================================
 // SAVE & LOAD
 // ============================================================
-async function saveAll() {
-  try {
-    // Tüm müşteri verisini (resimler dahil) tek seferde kaydet
-    await dbSave('all_customers', customers);
-    showSaveInd();
-    console.log('Kaydedildi:', customers.length, 'müşteri, toplam model:', customers.flatMap(c=>c.models).length);
-  } catch(e) {
-    console.error('IndexedDB kayıt hatası:', e);
-    // Resimler çok büyükse resimsiz kaydet
-    try {
-      await dbSave('all_customers', customers.map(c => ({
-        ...c,
-        models: c.models.map(m => ({...m, images: []}))
-      })));
-      showSaveInd();
-      console.warn('Resimler kaydedilemedi (çok büyük), metin verisi kaydedildi');
-    } catch(e2) {
-      console.error('Fallback kayıt hatası:', e2);
-    }
-  }
-}
-
-async function loadAll() {
-  try {
-    const saved = await dbLoad('all_customers');
-    if (saved && Array.isArray(saved)) {
-      customers = saved;
-      // Her modelin images alanı olduğundan emin ol
-      customers.forEach(c => {
-        c.models = c.models || [];
-        c.models.forEach(m => { m.images = m.images || []; });
-      });
-      console.log('Yüklendi:', customers.length, 'müşteri');
-    } else {
-      customers = [];
-    }
-  } catch(e) {
-    console.error('Yükleme hatası:', e);
-    customers = [];
-  }
-}
+// Eski IndexedDB fonksiyonları kaldırıldı - Firebase kullanılıyor
 
 function showSaveInd() {
   const el = document.getElementById('save-ind');
@@ -451,6 +355,10 @@ function showToast(msg, type='ok') {
 }
 
 function openLB(src) { document.getElementById('lb-img').src = src; document.getElementById('lightbox').classList.add('open'); }
+function openLBIdx(cidx, midx, iidx) {
+  const src = customers[cidx]?.models[midx]?.images[iidx];
+  if (src) openLB(src);
+}
 function closeLB() { document.getElementById('lightbox').classList.remove('open'); }
 document.addEventListener('keydown', e => { if(e.key === 'Escape') closeLB(); });
 
@@ -504,10 +412,11 @@ function renderList() {
       const noteH = c.note ? `<div class="note-box"><div class="note-lbl">Görüşme notu</div><div class="note-txt">${esc(c.note)}</div></div>` : '';
       let modH = '';
       if (c.models.length) {
-        const cards = c.models.map(m => {
+        const cards = c.models.map((m, mi) => {
           const imgs = m.images||[];
-          const main = imgs[0] ? `<img class="model-card-img" src="${imgs[0]}" onclick="openLB('${imgs[0]}')" alt="">` : `<div class="model-noimg">📦</div>`;
-          const extras = imgs.length>1 ? `<div class="model-extra">${imgs.slice(1).map(s=>`<img class="model-extra-thumb" src="${s}" onclick="openLB('${s}')">`).join('')}</div>` : '';
+          const cidx = customers.indexOf(c);
+          const main = imgs[0] ? `<img class="model-card-img" src="${imgs[0]}" onclick="openLBIdx(${cidx},${mi},0)" alt="">` : `<div class="model-noimg">📦</div>`;
+          const extras = imgs.length>1 ? `<div class="model-extra">${imgs.slice(1).map((s,si)=>`<img class="model-extra-thumb" src="${s}" onclick="openLBIdx(${cidx},${mi},${si+1})">`).join('')}</div>` : '';
           return `<div class="model-card">
             ${main}
             <div class="model-card-body">
